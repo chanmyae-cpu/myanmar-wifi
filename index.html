@@ -126,9 +126,9 @@
       <h2><span>1. Instant Firmware Uploader</span><span id="statusTxt" style="color:var(--cy);">Ready</span></h2>
 
       <div class="dropzone" id="dropzone">
-        <input type="file" id="binInput" accept=".bin" multiple style="display:none">
-        <strong>Drop your exported .bin file(s) here</strong> or click to browse
-        <small>Supports 4-part Arduino export (bootloader + partitions + boot_app0 + firmware), merged.bin (0x0), or single app .bin (0x10000).</small>
+        <input type="file" id="binInput" accept=".ino,.h,.cpp,.c,.bin" multiple style="display:none">
+        <strong>Drop your <code>.ino</code> sketch (e.g. <code>webbletool.ino</code> + <code>.h</code>) or <code>.bin</code> file(s) here</strong>
+        <small>Dropping a <code>.ino</code> auto-creates its matching folder &amp; selects it for Compile &amp; Flash. Dropping <code>.bin</code> files queues them in <code>bin/</code>.</small>
       </div>
 
       <div class="bin-list" id="binList"></div>
@@ -182,8 +182,8 @@
       </div>
 
       <div class="field">
-        <label for="cfgSketch">Sketch Folder Path (inside repo)</label>
-        <input id="cfgSketch" placeholder="firmware/my_firmware">
+        <label for="cfgSketch">Sketch Folder Path (repo-relative like <code>firmware/webbletool</code> or full Windows path)</label>
+        <input id="cfgSketch" placeholder="firmware/webbletool">
       </div>
 
       <div class="btn-row">
@@ -320,15 +320,24 @@
 
   async function uploadFiles(files) {
     if (!base) { alert('Run start_uploader.bat first.'); return; }
-    for (const f of files) {
+    // Upload .ino files first so companion .h/.cpp files land in the new sketch folder
+    const sorted = Array.from(files).sort((a, b) => (a.name.toLowerCase().endsWith('.ino') ? -1 : 1));
+    for (const f of sorted) {
       const buf = new Uint8Array(await f.arrayBuffer());
-      log(`Uploading ${f.name} (${(buf.length / 1024).toFixed(1)} KB) to bin/...`);
-      const r = await fetch(`${base}/api/upload_bin?name=${encodeURIComponent(f.name)}`, {
+      const isBin = f.name.toLowerCase().endsWith('.bin');
+      const ep = isBin ? '/api/upload_bin' : '/api/upload_sketch';
+      log(`Uploading ${f.name} (${(buf.length / 1024).toFixed(1)} KB)...`);
+      const r = await fetch(`${base}${ep}?name=${encodeURIComponent(f.name)}`, {
         method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: buf
       });
       const d = await r.json();
-      log(d.ok ? `Saved bin/${d.name}` : `Upload error: ${d.error}`);
+      if (d.ok) {
+        log(isBin ? `Saved bin/${d.name}` : `Saved ${d.sketch_dir}/${d.name} (active sketch updated)`);
+      } else {
+        log(`Upload error: ${d.error}`);
+      }
     }
+    await loadConfigUi();
     await loadBins();
   }
 

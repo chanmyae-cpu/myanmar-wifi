@@ -100,7 +100,14 @@ def compile_sketch(cfg: Optional[dict] = None) -> tuple[bool, str]:
     cfg = cfg or load_config()
     cli = find_arduino_cli()
     yaml_path = write_arduino_yaml(cfg)
-    sketch_dir = (REPO_ROOT / cfg.get("sketch_dir", "firmware/my_firmware")).resolve()
+    raw_sketch = str(cfg.get("sketch_dir", "firmware/my_firmware")).strip()
+    sketch_path = Path(raw_sketch)
+    sketch_dir = sketch_path.resolve() if sketch_path.is_absolute() else (REPO_ROOT / sketch_path).resolve()
+    if sketch_dir.is_file() and sketch_dir.suffix.lower() == ".ino":
+        sketch_dir = sketch_dir.parent
+    if not sketch_dir.is_dir():
+        return False, f"Sketch folder not found: {sketch_dir}"
+
     bin_dir = (REPO_ROOT / cfg.get("bin_dir", "bin")).resolve()
     build_dir = REPO_ROOT / "build"
     bin_dir.mkdir(parents=True, exist_ok=True)
