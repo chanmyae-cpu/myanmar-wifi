@@ -137,6 +137,34 @@ class UploaderHandler(BaseHTTPRequestHandler):
                 self._json({"ok": False, "error": str(e)}, 500)
             return
 
+        if parsed.path == "/api/upload_sketch":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if length < 1:
+                    self._json({"ok": False, "error": "Empty sketch file"}, 400)
+                    return
+                raw_name = qs.get("name", ["sketch.ino"])[0]
+                safe = re.sub(r"[^a-zA-Z0-9._-]+", "_", raw_name)
+                cfg = load_config()
+                if safe.lower().endswith(".ino"):
+                    stem = Path(safe).stem
+                    target_dir = (REPO_ROOT / "firmware" / stem).resolve()
+                    target_dir.mkdir(parents=True, exist_ok=True)
+                    (target_dir / safe).write_bytes(self.rfile.read(length))
+                    cfg["sketch_dir"] = f"firmware/{stem}"
+                    CONFIG_PATH.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+                    self._json({"ok": True, "name": safe, "sketch_dir": cfg["sketch_dir"], "size": length})
+                else:
+                    # Supporting .h / .cpp / .c file goes into the active sketch_dir
+                    cur = Path(str(cfg.get("sketch_dir", "firmware/my_firmware")))
+                    target_dir = cur.resolve() if cur.is_absolute() else (REPO_ROOT / cur).resolve()
+                    target_dir.mkdir(parents=True, exist_ok=True)
+                    (target_dir / safe).write_bytes(self.rfile.read(length))
+                    self._json({"ok": True, "name": safe, "sketch_dir": cfg["sketch_dir"], "size": length})
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)}, 500)
+            return
+
         if parsed.path == "/api/upload_bin":
             try:
                 length = int(self.headers.get("Content-Length", "0"))
