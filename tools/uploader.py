@@ -1,4 +1,4 @@
-"""Instant ESP32 Auto-Setup, Compiler, Updater & Flasher for Myanmar WiFi."""
+"""Instant ESP32 Compiler & Firmware Uploader for Myanmar WiFi."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from typing import Optional
 
 import serial.tools.list_ports
 
-from setup_env import CLI_YAML_PATH, REPO_ROOT, find_arduino_cli, load_config, setup_environment, write_arduino_yaml
+from setup_env import CLI_YAML_PATH, REPO_ROOT, find_arduino_cli, load_config, write_arduino_yaml
 
 
 def list_serial_ports() -> tuple[list[dict], Optional[str]]:
@@ -37,7 +37,7 @@ def detect_port(requested: Optional[str] = None) -> str:
     _, default_port = list_serial_ports()
     if default_port:
         return default_port
-    raise RuntimeError("No ESP32 USB port found. Plug in your ESP32 via USB.")
+    raise RuntimeError("No serial COM port detected. Plug in your ESP32 via USB.")
 
 
 def find_esptool_cmd() -> list[str]:
@@ -61,62 +61,8 @@ def find_boot_app0() -> Optional[Path]:
     return None
 
 
-def auto_detect_sketch_dir(cfg: Optional[dict] = None) -> Path:
-    """Resolve active sketch dir; auto-wraps a loose .ino placed directly in firmware/."""
-    cfg = cfg or load_config()
-    fw_root = REPO_ROOT / "firmware"
-    fw_root.mkdir(parents=True, exist_ok=True)
-
-    # If user dropped a loose *.ino directly in firmware/, move it into firmware/<stem>/<stem>.ino
-    loose = sorted(fw_root.glob("*.ino"))
-    if loose:
-        ino = loose[0]
-        dest_dir = fw_root / ino.stem
-        dest_dir.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(ino), str(dest_dir / ino.name))
-        return dest_dir
-
-    raw = str(cfg.get("sketch_dir", "firmware/my_firmware")).strip()
-    cand = Path(raw)
-    resolved = cand.resolve() if cand.is_absolute() else (REPO_ROOT / cand).resolve()
-    if resolved.is_file() and resolved.suffix.lower() == ".ino":
-        resolved = resolved.parent
-    if resolved.is_dir() and list(resolved.glob("*.ino")):
-        return resolved
-
-    # Fallback: pick first subfolder in firmware/ containing an .ino
-    for sub in sorted(fw_root.iterdir()):
-        if sub.is_dir() and list(sub.glob("*.ino")):
-            return sub
-    return resolved
-
-
-def check_repo_update() -> dict:
-    """Check if local repo is behind origin/main."""
-    try:
-        subprocess.run(["git", "-C", str(REPO_ROOT), "fetch", "origin", "main", "--quiet"], capture_output=True, timeout=10)
-        local_sha = subprocess.check_output(["git", "-C", str(REPO_ROOT), "rev-parse", "--short", "HEAD"], text=True).strip()
-        remote_sha = subprocess.check_output(["git", "-C", str(REPO_ROOT), "rev-parse", "--short", "origin/main"], text=True).strip()
-        return {"ok": True, "local": local_sha, "remote": remote_sha, "out_of_date": local_sha != remote_sha}
-    except Exception as e:
-        return {"ok": False, "local": "?", "remote": "?", "out_of_date": False, "error": str(e)}
-
-
-def update_repo_and_tools() -> tuple[bool, str]:
-    """Pull latest repo updates and refresh Arduino core/libraries if needed."""
-    logs: list[str] = []
-    try:
-        proc = subprocess.run(["git", "-C", str(REPO_ROOT), "pull", "--ff-only", "origin", "main"], capture_output=True, text=True, timeout=25)
-        logs.append("[GIT] " + ((proc.stdout or "") + (proc.stderr or "")).strip())
-    except Exception as e:
-        logs.append(f"[GIT] Skip/Error: {e}")
-
-    ok_env, out_env = setup_environment(install_core=True, install_libs=True)
-    logs.append(out_env)
-    return ok_env, "\n".join(logs)
-
-
 def resolve_flash_plan(bin_dir: Path, explicit_bin: Optional[Path] = None) -> tuple[str, list[tuple[str, Path]]]:
+    """Return (mode_label, [(offset_hex, path), ...]) for esptool write_flash."""
     if explicit_bin is not None:
         if not explicit_bin.is_file():
             raise FileNotFoundError(f"Binary not found: {explicit_bin}")
@@ -125,7 +71,11 @@ def resolve_flash_plan(bin_dir: Path, explicit_bin: Optional[Path] = None) -> tu
             return "merged@0x0", [("0x0", explicit_bin)]
         return "app@0x10000", [("0x10000", explicit_bin)]
 
-    bl, pt, ba, fw = bin_dir / "bootloader.bin", bin_dir / "partitions.bin", bin_dir / "boot_app0.bin", bin_dir / "firmware.bin"
+    # 1) Full 4-file Arduino export layout
+    bl = bin_dir / "bootloader.bin"
+    pt = bin_dir / "partitions.bin"
+    ba = bin_dir / "boot_app0.bin"
+    fw = bin_dir / "firmware.bin"
     if bl.is_file() and pt.is_file() and fw.is_file():
         segs: list[tuple[str, Path]] = [("0x1000", bl), ("0x8000", pt)]
         if ba.is_file():
@@ -133,22 +83,28 @@ def resolve_flash_plan(bin_dir: Path, explicit_bin: Optional[Path] = None) -> tu
         segs.append(("0x10000", fw))
         return "full-4part", segs
 
+    # 2) Merged single binary at 0x0
     for cand in sorted(bin_dir.glob("*.bin")):
         if "merged" in cand.name.lower() or "full" in cand.name.lower():
             return "merged@0x0", [("0x0", cand)]
 
+    # 3) Single app .bin at 0x10000
     bins = sorted(bin_dir.glob("*.bin"))
     if bins:
         return "app@0x10000", [("0x10000", bins[0])]
 
-    raise FileNotFoundError(f"No .bin files found in {bin_dir}. Put your .ino in firmware/ and click Flash.")
+    raise FileNotFoundError(f"No .bin files found in {bin_dir}. Put your exported .bin there or run --compile first.")
 
 
 def compile_sketch(cfg: Optional[dict] = None) -> tuple[bool, str]:
     cfg = cfg or load_config()
     cli = find_arduino_cli()
     yaml_path = write_arduino_yaml(cfg)
-    sketch_dir = auto_detect_sketch_dir(cfg)
+    raw_sketch = str(cfg.get("sketch_dir", "firmware/my_firmware")).strip()
+    sketch_path = Path(raw_sketch)
+    sketch_dir = sketch_path.resolve() if sketch_path.is_absolute() else (REPO_ROOT / sketch_path).resolve()
+    if sketch_dir.is_file() and sketch_dir.suffix.lower() == ".ino":
+        sketch_dir = sketch_dir.parent
     if not sketch_dir.is_dir():
         return False, f"Sketch folder not found: {sketch_dir}"
 
@@ -167,17 +123,10 @@ def compile_sketch(cfg: Optional[dict] = None) -> tuple[bool, str]:
     ]
     proc = subprocess.run(cmd, capture_output=True, text=True)
     out = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
-
-    # Auto-install missing libraries / core once if compile reports missing header/platform
-    if proc.returncode != 0 and ("No such file or directory" in out or "Platform" in out or "not installed" in out):
-        ok_s, out_s = setup_environment(install_core=True, install_libs=True)
-        if ok_s:
-            proc = subprocess.run(cmd, capture_output=True, text=True)
-            out = "[AUTO-SETUP RAN]\n" + ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
-
     if proc.returncode != 0:
         return False, out
 
+    # Export compiled binaries into bin/ with clean standard names
     ino_name = sketch_dir.name + ".ino"
     mapping = {
         f"{ino_name}.bootloader.bin": "bootloader.bin",
@@ -218,44 +167,38 @@ def flash_device(port: Optional[str] = None, explicit_bin: Optional[Path] = None
     proc = subprocess.run(cmd, capture_output=True, text=True)
     combined = f"[MODE: {mode}] " + ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
     if proc.returncode != 0:
-        if "PermissionError" in combined or "Access is denied" in combined or "the port doesn't exist" in combined:
-            return False, target_port, f"Port {target_port} is busy. Close Arduino IDE / Serial Monitor and try again.\n{combined}"
+        if "PermissionError" in combined or "Access is denied" in combined:
+            return False, target_port, f"Port {target_port} is busy. Close Arduino Serial Monitor or browser tabs using {target_port}.\n{combined}"
         if "No serial data received" in combined or "Failed to connect to ESP32" in combined:
-            return False, target_port, f"ESP32 did not respond on {target_port}. Turn ON power or hold BOOT for 2s while flashing.\n{combined}"
+            return False, target_port, f"ESP32 did not respond on {target_port}. Turn ON power switch or hold the BOOT button for 2s while flashing.\n{combined}"
         return False, target_port, combined
     return True, target_port, combined
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Myanmar WiFi — 1-Click ESP32 Flasher")
-    parser.add_argument("--compile", action="store_true")
-    parser.add_argument("--flash", action="store_true")
-    parser.add_argument("--update", action="store_true")
-    parser.add_argument("--port", default=None)
-    parser.add_argument("--bin", default=None)
+    parser = argparse.ArgumentParser(description="Myanmar WiFi — Instant ESP32 Compiler & Uploader")
+    parser.add_argument("--compile", action="store_true", help="Compile firmware/my_firmware using config.json")
+    parser.add_argument("--flash", action="store_true", help="Flash compiled/dropped .bin files to ESP32")
+    parser.add_argument("--port", default=None, help="COM port (auto-detected if omitted)")
+    parser.add_argument("--bin", default=None, help="Optional explicit .bin file path to flash")
     args = parser.parse_args()
 
-    if args.update:
-        ok, out = update_repo_and_tools()
-        print(out)
-        return 0 if ok else 1
-
     if not args.compile and not args.flash:
-        args.compile = True
         args.flash = True
 
     cfg = load_config()
     if args.compile:
-        print(f"Compiling {auto_detect_sketch_dir(cfg).name}...")
+        print(f"Compiling {cfg.get('sketch_dir')} for {cfg.get('fqbn')}...")
         ok, out = compile_sketch(cfg)
         print(out)
         if not ok:
             print("COMPILE FAILED.", file=sys.stderr)
             return 1
-        print("COMPILE OK!\n")
+        print("COMPILE OK — exported to bin/\n")
 
     if args.flash:
         explicit = Path(args.bin).resolve() if args.bin else None
+        print("Flashing ESP32...")
         ok, target_port, out = flash_device(args.port, explicit, cfg)
         print(out)
         if not ok:
