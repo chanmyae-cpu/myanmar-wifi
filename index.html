@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Myanmar WiFi — ESP32 Instant Firmware Uploader</title>
+<style>
+  :root {
+    --bg: #05080f;
+    --glass: rgba(16, 22, 36, 0.80);
+    --surf: rgba(8, 12, 20, 0.86);
+    --line: rgba(148, 163, 184, 0.16);
+    --line-hi: rgba(148, 163, 184, 0.32);
+    --txt: #eef3fb;
+    --mut: #94a3b8;
+    --acc: #f43f5e;
+    --cy: #22d3ee;
+    --ok: #34d399;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; color: var(--txt);
+    background:
+      radial-gradient(ellipse 50% 42% at 20% 0%, rgba(34,211,238,0.16), transparent 60%),
+      radial-gradient(ellipse 46% 42% at 86% 6%, rgba(244,63,94,0.16), transparent 60%),
+      var(--bg);
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  header {
+    position: sticky; top: 0; z-index: 20;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    padding: 13px 22px; background: rgba(7, 10, 17, 0.86);
+    backdrop-filter: blur(16px); border-bottom: 1px solid var(--line);
+  }
+  .brand { display: flex; align-items: center; gap: 11px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--cy); box-shadow: 0 0 12px var(--cy); }
+  h1 { margin: 0; font-size: 15px; letter-spacing: 0.14em; text-transform: uppercase; }
+  .sub { font-size: 11px; color: var(--mut); }
+  .pill {
+    font-size: 11px; font-weight: 600; padding: 5px 11px; border-radius: 99px;
+    border: 1px solid var(--line); background: var(--surf); color: var(--mut);
+  }
+  .pill.ok { color: #86efac; border-color: rgba(52,211,153,0.4); background: rgba(6,78,59,0.4); }
+  main {
+    max-width: 1220px; margin: 18px auto 36px; padding: 0 18px;
+    display: grid; grid-template-columns: 1.15fr 1fr; gap: 18px; align-items: start;
+  }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--glass); backdrop-filter: blur(16px);
+    border: 1px solid var(--line); border-radius: 16px; padding: 16px 18px;
+    box-shadow: 0 22px 54px rgba(0,0,0,0.48);
+  }
+  .stack { display: flex; flex-direction: column; gap: 16px; }
+  h2 {
+    margin: 0 0 12px; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.12em;
+    color: var(--mut); display: flex; justify-content: space-between; align-items: center;
+  }
+  .field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 10px; }
+  label { font-size: 11px; color: var(--mut); font-weight: 600; }
+  input, select, textarea {
+    width: 100%; background: var(--surf); color: var(--txt);
+    border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px;
+    font-size: 12.5px; font-family: ui-monospace, Consolas, monospace; outline: none;
+  }
+  input:focus, select:focus, textarea:focus { border-color: var(--cy); }
+  textarea { resize: vertical; min-height: 62px; }
+  .g2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  @media (max-width: 560px) { .g2 { grid-template-columns: 1fr; } }
+  .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  button {
+    border: 1px solid var(--line); border-radius: 9px; padding: 9px 14px;
+    background: rgba(25, 34, 52, 0.9); color: #fff; font-size: 12.5px; font-weight: 650;
+    cursor: pointer; transition: 0.15s;
+  }
+  button:hover:not(:disabled) { border-color: var(--line-hi); background: rgba(38, 50, 74, 0.95); }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button.primary { background: linear-gradient(135deg, #f43f5e, #be123c); border-color: rgba(251,113,133,0.45); }
+  button.cyan { background: linear-gradient(135deg, #06b6d4, #0e7490); border-color: rgba(103,232,249,0.45); }
+  .dropzone {
+    border: 1.5px dashed rgba(148,163,184,0.3); border-radius: 12px; padding: 16px;
+    text-align: center; background: var(--surf); cursor: pointer; margin-bottom: 12px;
+    transition: 0.15s;
+  }
+  .dropzone:hover, .dropzone.drag { border-color: var(--cy); background: rgba(8,47,73,0.3); }
+  .dropzone small { display: block; color: var(--mut); font-size: 11.5px; margin-top: 4px; }
+  .bin-list { display: flex; flex-direction: column; gap: 7px; margin-bottom: 10px; }
+  .bin-row {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    padding: 8px 10px; border-radius: 9px; background: var(--surf); border: 1px solid var(--line);
+    font-size: 12px; font-family: ui-monospace, Consolas, monospace;
+  }
+  .log {
+    background: #04060a; border: 1px solid var(--line); border-radius: 10px;
+    padding: 10px; height: 220px; overflow-y: auto; white-space: pre-wrap;
+    font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: #a5b4fc;
+  }
+  .pins {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px;
+    font-size: 11.5px; font-family: ui-monospace, Consolas, monospace; color: var(--mut);
+  }
+  .pins div { background: var(--surf); border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; }
+  .pins b { color: var(--txt); }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <div class="dot"></div>
+    <div>
+      <h1>Myanmar WiFi Uploader</h1>
+      <div class="sub">ESP32-D0WD-V3 Instant Compiler, Board/Lib Manager &amp; .bin Flasher</div>
+    </div>
+  </div>
+  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+    <select id="portSel" style="width:auto;padding:5px 9px;font-size:11.5px;"></select>
+    <span class="pill" id="bridgePill">Bridge: Connecting...</span>
+    <button onclick="refreshAll()" style="padding:6px 10px;font-size:11.5px;">Refresh</button>
+  </div>
+</header>
+
+<main>
+  <!-- LEFT: Instant Flash & Dropzone -->
+  <section class="stack">
+    <div class="card">
+      <h2><span>1. Instant Firmware Uploader</span><span id="statusTxt" style="color:var(--cy);">Ready</span></h2>
+
+      <div class="dropzone" id="dropzone">
+        <input type="file" id="binInput" accept=".bin" multiple style="display:none">
+        <strong>Drop your exported .bin file(s) here</strong> or click to browse
+        <small>Supports 4-part Arduino export (bootloader + partitions + boot_app0 + firmware), merged.bin (0x0), or single app .bin (0x10000).</small>
+      </div>
+
+      <div class="bin-list" id="binList"></div>
+
+      <div class="btn-row">
+        <button class="primary" id="btnCompileFlash" onclick="runOp('/api/compile_flash', 'Compiling & Flashing firmware/my_firmware...')">Compile &amp; Flash My Sketch</button>
+        <button class="cyan" id="btnFlashOnly" onclick="runOp('/api/flash', 'Flashing bin/ to ESP32...')">Flash bin/ Now</button>
+        <button id="btnCompileOnly" onclick="runOp('/api/compile', 'Compiling sketch to bin/...')">Compile Only</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2><span>Live Console Output</span><button onclick="document.getElementById('logBox').textContent=''" style="padding:3px 8px;font-size:10.5px;">Clear</button></h2>
+      <div class="log" id="logBox">Run start_uploader.bat on your PC so this page connects to http://127.0.0.1:8766.</div>
+    </div>
+  </section>
+
+  <!-- RIGHT: Board / Preferences / Library Setup + Verified Pinout -->
+  <aside class="stack">
+    <div class="card">
+      <h2><span>2. Board, Preferences URL &amp; Library Setup</span><button onclick="runOp('/api/setup', 'Installing Board Core & Libraries...')" class="cyan" style="padding:4px 9px;font-size:11px;">Run Setup</button></h2>
+
+      <div class="field">
+        <label for="cfgUrls">Additional Board Manager URLs (one per line)</label>
+        <textarea id="cfgUrls"></textarea>
+      </div>
+
+      <div class="g2">
+        <div class="field">
+          <label for="cfgCore">Board Core Package</label>
+          <input id="cfgCore" placeholder="esp32:esp32@2.0.11">
+        </div>
+        <div class="field">
+          <label for="cfgBaud">Upload Speed (Baud)</label>
+          <select id="cfgBaud">
+            <option value="921600">921600</option>
+            <option value="460800">460800</option>
+            <option value="115200">115200</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="cfgFqbn">Board FQBN (Board + Partition Scheme)</label>
+        <input id="cfgFqbn" placeholder="esp32:esp32:node32s:UploadSpeed=921600,FlashFreq=80,PartitionScheme=no_ota">
+      </div>
+
+      <div class="field">
+        <label for="cfgLibs">Required Libraries (comma-separated)</label>
+        <input id="cfgLibs" placeholder="U8g2, RF24, Adafruit NeoPixel">
+      </div>
+
+      <div class="field">
+        <label for="cfgSketch">Sketch Folder Path (inside repo)</label>
+        <input id="cfgSketch" placeholder="firmware/my_firmware">
+      </div>
+
+      <div class="btn-row">
+        <button onclick="saveConfig()">Save config.json</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2><span>Verified Hardware Pinout (Same Setup)</span></h2>
+      <div class="pins">
+        <div><b>OLED I2C:</b> SDA 21, SCL 22 (0x3C)</div>
+        <div><b>SPI Bus:</b> SCK 18, MISO 19, MOSI 23</div>
+        <div><b>nRF A:</b> CE 5, CSN 17 (OK)</div>
+        <div><b>nRF B:</b> CE 16, CSN 4</div>
+        <div><b>nRF C:</b> CE 15, CSN 2 (OK)</div>
+        <div><b>NeoPixel:</b> GPIO 14 (1 LED)</div>
+        <div><b>Buttons:</b> UP 26, OK 32, DN 33</div>
+        <div><b>Buttons:</b> RT 27, LT 25 (PULLUP)</div>
+      </div>
+    </div>
+  </aside>
+</main>
+
+<script>
+(() => {
+  let base = '';
+  const pill = document.getElementById('bridgePill');
+  const portSel = document.getElementById('portSel');
+  const logBox = document.getElementById('logBox');
+  const statusTxt = document.getElementById('statusTxt');
+  const binList = document.getElementById('binList');
+  const dropzone = document.getElementById('dropzone');
+  const binInput = document.getElementById('binInput');
+
+  function log(msg) {
+    const ts = new Date().toTimeString().slice(0, 8);
+    logBox.textContent += `\n[${ts}] ${msg}`;
+    logBox.scrollTop = logBox.scrollHeight;
+  }
+
+  async function connectBridge() {
+    const cands = [];
+    if (location.hostname === '127.0.0.1' || location.hostname === 'localhost') cands.push(location.origin);
+    if (!cands.includes('http://127.0.0.1:8766')) cands.push('http://127.0.0.1:8766');
+    for (const c of cands) {
+      try {
+        const r = await fetch(c + '/api/ports');
+        if (!r.ok) continue;
+        const d = await r.json();
+        if (!d.ok) continue;
+        base = c;
+        pill.textContent = `Bridge Live • ${d.default || 'No COM'}`;
+        pill.classList.add('ok');
+        portSel.innerHTML = '';
+        (d.ports || []).forEach(p => {
+          const o = document.createElement('option');
+          o.value = p.device;
+          o.textContent = `${p.device} (${p.description.slice(0, 24)})`;
+          portSel.appendChild(o);
+        });
+        if (d.default) portSel.value = d.default;
+        return true;
+      } catch (_) {}
+    }
+    pill.textContent = 'Bridge Offline (run start_uploader.bat)';
+    pill.classList.remove('ok');
+    return false;
+  }
+
+  async function loadConfigUi() {
+    if (!base) return;
+    const d = await (await fetch(base + '/api/config')).json();
+    if (!d.ok) return;
+    const c = d.config;
+    document.getElementById('cfgUrls').value = (c.board_manager_urls || []).join('\n');
+    document.getElementById('cfgCore').value = c.core || '';
+    document.getElementById('cfgFqbn').value = c.fqbn || '';
+    document.getElementById('cfgBaud').value = String(c.baud || 921600);
+    document.getElementById('cfgLibs').value = (c.libraries || []).join(', ');
+    document.getElementById('cfgSketch').value = c.sketch_dir || 'firmware/my_firmware';
+  }
+
+  async function loadBins() {
+    if (!base) return;
+    const d = await (await fetch(base + '/api/bins')).json();
+    binList.innerHTML = '';
+    if (!d.files || !d.files.length) {
+      binList.innerHTML = '<div style="font-size:11.5px;color:var(--mut);text-align:center;padding:6px;">No .bin files in bin/ yet — drop .bin files above or click Compile Only.</div>';
+      return;
+    }
+    for (const f of d.files) {
+      const row = document.createElement('div');
+      row.className = 'bin-row';
+      row.innerHTML = `<span>${f.name} (${(f.size / 1024).toFixed(1)} KB)</span><button style="padding:4px 9px;font-size:11px;" class="cyan">Flash</button>`;
+      row.querySelector('button').onclick = () => runOp(`/api/flash?bin=${encodeURIComponent(f.name)}`, `Flashing ${f.name}...`);
+      binList.appendChild(row);
+    }
+  }
+
+  window.saveConfig = async () => {
+    if (!base) { alert('Start start_uploader.bat first.'); return; }
+    const payload = {
+      board_manager_urls: document.getElementById('cfgUrls').value.split(/\r?\n/).map(s => s.trim()).filter(Boolean),
+      core: document.getElementById('cfgCore').value.trim(),
+      fqbn: document.getElementById('cfgFqbn').value.trim(),
+      baud: Number(document.getElementById('cfgBaud').value),
+      libraries: document.getElementById('cfgLibs').value.split(',').map(s => s.trim()).filter(Boolean),
+      sketch_dir: document.getElementById('cfgSketch').value.trim()
+    };
+    const r = await fetch(base + '/api/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    const d = await r.json();
+    log(d.ok ? 'Saved config.json!' : ('Save failed: ' + d.error));
+    statusTxt.textContent = d.ok ? 'Config Saved' : 'Error';
+  };
+
+  window.runOp = async (endpoint, label) => {
+    if (!base) { alert('Run start_uploader.bat on your PC first.'); return; }
+    const sep = endpoint.includes('?') ? '&' : '?';
+    const url = `${base}${endpoint}${sep}port=${encodeURIComponent(portSel.value || '')}`;
+    statusTxt.textContent = label;
+    log(label);
+    try {
+      const r = await fetch(url, { method: 'POST' });
+      const d = await r.json();
+      if (d.output) log(d.output);
+      if (d.error) log('ERROR: ' + d.error);
+      statusTxt.textContent = d.ok ? 'Done!' : 'Failed';
+      await loadBins();
+    } catch (e) {
+      log('Request failed: ' + e.message);
+      statusTxt.textContent = 'Error';
+    }
+  };
+
+  async function uploadFiles(files) {
+    if (!base) { alert('Run start_uploader.bat first.'); return; }
+    for (const f of files) {
+      const buf = new Uint8Array(await f.arrayBuffer());
+      log(`Uploading ${f.name} (${(buf.length / 1024).toFixed(1)} KB) to bin/...`);
+      const r = await fetch(`${base}/api/upload_bin?name=${encodeURIComponent(f.name)}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: buf
+      });
+      const d = await r.json();
+      log(d.ok ? `Saved bin/${d.name}` : `Upload error: ${d.error}`);
+    }
+    await loadBins();
+  }
+
+  dropzone.onclick = () => binInput.click();
+  binInput.onchange = e => uploadFiles(e.target.files);
+  dropzone.ondragover = e => { e.preventDefault(); dropzone.classList.add('drag'); };
+  dropzone.ondragleave = () => dropzone.classList.remove('drag');
+  dropzone.ondrop = e => { e.preventDefault(); dropzone.classList.remove('drag'); uploadFiles(e.dataTransfer.files); };
+
+  window.refreshAll = async () => {
+    if (await connectBridge()) {
+      await loadConfigUi();
+      await loadBins();
+    }
+  };
+  refreshAll();
+})();
+</script>
+</body>
+</html>

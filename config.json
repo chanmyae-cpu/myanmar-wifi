@@ -1,0 +1,19 @@
+{
+  "project_name": "Myanmar WiFi — ESP32 Instant Firmware Uploader",
+  "board_manager_urls": [
+    "https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json"
+  ],
+  "core": "esp32:esp32@2.0.11",
+  "fqbn": "esp32:esp32:node32s:UploadSpeed=921600,FlashFreq=80,PartitionScheme=no_ota",
+  "baud": 921600,
+  "flash_mode": "dio",
+  "flash_freq": "80m",
+  "flash_size": "4MB",
+  "sketch_dir": "firmware/my_firmware",
+  "bin_dir": "bin",
+  "libraries": [
+    "U8g2",
+    "RF24",
+    "Adafruit NeoPixel"
+  ]
+}
